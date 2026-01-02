@@ -1,8 +1,9 @@
-package com.player.myapplication.model
+package com.player.myapplication.repository
 
 import android.content.ContentUris
 import android.content.Context
 import android.provider.MediaStore
+import com.player.myapplication.model.Video
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

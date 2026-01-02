@@ -8,53 +8,67 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.lifecycle.lifecycleScope
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import com.player.myapplication.model.Audio
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.player.myapplication.repository.AudioRepository
+import com.player.myapplication.repository.VideoRepository
 import com.player.myapplication.view.HomeScreen
+import com.player.myapplication.view.PlayerScreen
+import com.player.myapplication.ui.theme.MyApplicationTheme
+import com.player.myapplication.viewmodel.VideoListViewModel
 
-class MainActivity : ComponentActivity(), VideoListContract.View {
+class MainActivity : ComponentActivity() {
 
-    private lateinit var presenter: VideoListContract.Presenter
-    private lateinit var audioRepository: AudioRepository
-
-    // UI State managed by the View implementation
-    private val videosState = mutableStateListOf<Video>()
-    private val audioState = mutableStateListOf<Audio>()
-    private val isLoadingState = mutableStateOf(false)
-    private val errorState = mutableStateOf<String?>(null)
-    private val currentScreen = mutableStateOf<Screen>(Screen.Home)
-    private var selectedVideoUri: String = ""
+    private val currentScreen = mutableStateOf(Screen.Home)
+    private lateinit var viewModel: VideoListViewModel
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         val granted = permissions.entries.all { it.value }
         if (granted) {
-            presenter.loadVideos()
-            loadAudio()
+            viewModel.loadMedia()
         } else {
             Toast.makeText(this, "Permission denied", Toast.LENGTH_SHORT).show()
         }
     }
 
-
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val repository = VideoRepository(this)
-        audioRepository = AudioRepository(this)
-        presenter = VideoListPresenter(this, repository)
+        val videoRepository = VideoRepository(this)
+        val audioRepository = AudioRepository(this)
+
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return VideoListViewModel(videoRepository, audioRepository) as T
+            }
+        }
 
         setContent {
+            viewModel = viewModel(factory = factory)
+
             MyApplicationTheme {
                 // Handle back press for Player screen
                 BackHandler(enabled = currentScreen.value == Screen.Player) {
                     currentScreen.value = Screen.Home
+                    viewModel.clearSelectedVideo()
+                }
+
+                val selectedVideoUri by viewModel.selectedVideoUri.collectAsStateWithLifecycle()
+
+                LaunchedEffect(selectedVideoUri) {
+                    if (selectedVideoUri != null) {
+                        currentScreen.value = Screen.Player
+                    }
                 }
 
                 when (currentScreen.value) {
@@ -63,20 +77,16 @@ class MainActivity : ComponentActivity(), VideoListContract.View {
                             checkPermissions()
                         }
                         HomeScreen(
-                            videos = videosState,
-                            audios = audioState,
-                            isLoading = isLoadingState.value,
-                            errorMessage = errorState.value,
+                            viewModel = viewModel,
                             onVideoClick = { video ->
-                                presenter.onVideoClicked(video)
+                                viewModel.onVideoClicked(video)
                             }
                         )
                     }
-                    Screen.VideoList -> {
-                        currentScreen.value = Screen.Home
-                    }
                     Screen.Player -> {
-                        PlayerScreen(videoUri = selectedVideoUri)
+                        selectedVideoUri?.let {
+                            PlayerScreen(videoUri = it)
+                        }
                     }
                 }
             }
@@ -94,46 +104,9 @@ class MainActivity : ComponentActivity(), VideoListContract.View {
         }
         permissionLauncher.launch(permissions)
     }
-    
-    private fun loadAudio() {
-        lifecycleScope.launch {
-            val audios = audioRepository.getAllAudio()
-            audioState.clear()
-            audioState.addAll(audios)
-        }
-    }
-
-    override fun showLoading() {
-        isLoadingState.value = true
-        errorState.value = null
-    }
-
-    override fun showVideos(videos: List<Video>) {
-        isLoadingState.value = false
-        videosState.clear()
-        videosState.addAll(videos)
-        // Also load audio when videos are loaded (permissions granted)
-        loadAudio()
-    }
-
-    override fun showError(error: String) {
-        isLoadingState.value = false
-        errorState.value = error
-    }
-
-    override fun navigateToPlayer(videoUri: String) {
-        selectedVideoUri = videoUri
-        currentScreen.value = Screen.Player
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        presenter.onDestroy()
-    }
 }
 
 enum class Screen {
     Home,
-    VideoList,
     Player
 }

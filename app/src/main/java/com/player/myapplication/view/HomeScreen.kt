@@ -25,48 +25,49 @@ import com.player.myapplication.R
 import com.player.myapplication.model.Video
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.player.myapplication.model.Audio
+import com.player.myapplication.viewmodel.VideoListUiState
+import com.player.myapplication.viewmodel.VideoListViewModel
 import kotlinx.coroutines.delay
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    videos: List<Video>,
-    audios: List<Audio>,
-    isLoading: Boolean,
-    errorMessage: String?,
+    viewModel: VideoListViewModel,
     onVideoClick: (Video) -> Unit,
 ) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedTab by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val exoPlayer = remember { ExoPlayer.Builder(context).build() }
     
-    var currentPlayingAudio by remember { mutableStateOf<Audio?>(null) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var currentPosition by remember { mutableLongStateOf(0L) }
-    var totalDuration by remember { mutableLongStateOf(0L) }
+    val currentPlayingAudio by viewModel.currentPlayingAudio.collectAsStateWithLifecycle()
+    val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+    val currentPosition by viewModel.currentPosition.collectAsStateWithLifecycle()
+    val totalDuration by viewModel.totalDuration.collectAsStateWithLifecycle()
 
     // Synchronize player state and manage listener
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlayingParam: Boolean) {
-                isPlaying = isPlayingParam
+                viewModel.updatePlaybackState(isPlayingParam)
             }
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
-                    totalDuration = exoPlayer.duration
+                    viewModel.updateDuration(exoPlayer.duration)
                 } else if (state == Player.STATE_ENDED) {
-                    isPlaying = false
+                    viewModel.updatePlaybackState(false)
                 }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                totalDuration = exoPlayer.duration.coerceAtLeast(0L)
+                viewModel.updateDuration(exoPlayer.duration.coerceAtLeast(0L))
             }
         }
         exoPlayer.addListener(listener)
@@ -79,7 +80,7 @@ fun HomeScreen(
     // Update progress bar while playing
     LaunchedEffect(isPlaying) {
         while (isPlaying) {
-            currentPosition = exoPlayer.currentPosition
+            viewModel.updatePosition(exoPlayer.currentPosition)
             delay(500)
         }
     }
@@ -97,10 +98,11 @@ fun HomeScreen(
             topBar = {
                 CenterAlignedTopAppBar(
                     title = { 
-                        Text(
-                            text = if (selectedTab == 0) "Videos" else "Audios", 
-                            color = Color.White 
-                        ) 
+                        val title = when (selectedTab) {
+                            0 -> "Videos"
+                            else -> "Audios"
+                        }
+                        Text(text = title, color = Color.White) 
                     },
                     colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                         containerColor = Color.Black.copy(alpha = 0.5f)
@@ -126,8 +128,8 @@ fun HomeScreen(
                                 }
                             },
                             onSeek = { position ->
-                                currentPosition = position.toLong()
-                                exoPlayer.seekTo(currentPosition)
+                                viewModel.updatePosition(position.toLong())
+                                exoPlayer.seekTo(position.toLong())
                             }
                         )
                     }
@@ -180,17 +182,16 @@ fun HomeScreen(
                 when (selectedTab) {
                     0 -> {
                         VideoListScreen(
-                            videos = videos,
-                            isLoading = isLoading,
-                            errorMessage = errorMessage,
+                            viewModel = viewModel,
                             onVideoClick = onVideoClick
                         )
                     }
                     1 -> {
+                        val audios = (uiState as? VideoListUiState.Success)?.audios ?: emptyList()
                         AudioListScreen(
                             audios = audios,
                             onAudioClick = { audio ->
-                                currentPlayingAudio = audio
+                                viewModel.onAudioSelected(audio)
                                 val mediaItem = MediaItem.fromUri(audio.uri)
                                 exoPlayer.setMediaItem(mediaItem)
                                 exoPlayer.prepare()
@@ -355,65 +356,4 @@ fun formatTime(ms: Long): String {
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
     return String.format(Locale.US, "%02d:%02d", minutes, seconds)
-}
-
-@Composable
-fun AudioListScreen(
-    audios: List<Audio>,
-    onAudioClick: (Audio) -> Unit
-) {
-    if (audios.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No audio files found", color = Color.Gray)
-        }
-    } else {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            items(audios) { audio ->
-                AudioItem(audio, onClick = { onAudioClick(audio) })
-            }
-        }
-    }
-}
-
-@Composable
-fun AudioItem(audio: Audio, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() },
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.audio_icon),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-                contentScale = ContentScale.Crop
-            )
-            Spacer(modifier = Modifier.width(16.dp))
-            Column {
-                Text(
-                    text = audio.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    color = Color.White
-                )
-                Text(
-                    text = audio.artist ?: "Unknown Artist",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.LightGray
-                )
-            }
-        }
-    }
 }
